@@ -7,7 +7,7 @@ The pipeline follows the existing architecture:
               (same vector store used by app.rag.rag_pipeline).
 2. MCP       - place discovery through the MCP server (app.mcp_server.server),
               the same tools the agent in app.agent.mcp_agent uses.
-3. Gemini    - structured generation of descriptions/titles constrained to
+3. OPENAI    - structured generation of descriptions/titles constrained to
               the retrieved knowledge and MCP results.
 
 Honesty guarantees (per project rules):
@@ -40,12 +40,12 @@ import os
 import sys
 import uuid
 
-from google.genai import types
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from app.rag.rag_pipeline import retrieve_context
 from app.tools.geocode_tools import search_location
+from app.llm.provider import get_chat_model
 from app.tools.route_tools import MAX_TABLE_COORDINATES, get_route_matrix
 from app.schemas.outing import (
     Interest,
@@ -765,8 +765,6 @@ def _resolve_destination_center(destination: str) -> StartLocation:
 
 async def generate_itinerary(
     request: OutingRequest,
-    client,
-    model: str,
 ) -> Itinerary:
     """
     Generate a structured itinerary for POST /api/plan.
@@ -776,7 +774,7 @@ async def generate_itinerary(
       2. MCP place search through the existing place tools.
       3. Validation of the candidate pool - clear error if data is insufficient.
       4. Deterministic ordering and scheduling (no fabricated data).
-      5. Gemini structured call for the itinerary title/descriptions, strictly
+      5. OpenAI structured call for the itinerary title/descriptions, strictly
          constrained to the retrieved context.
     """
     # --- STEP 1: RAG destination knowledge (offloaded, same as the agent). ---
@@ -785,7 +783,6 @@ async def generate_itinerary(
         rag_context = await asyncio.to_thread(
             retrieve_context,
             f"{request.destination} {' '.join(i.value for i in request.interests)}",
-            client,
             top_k=3,
         )
     except Exception as error:  # RAG is helpful but not critical here.
@@ -847,11 +844,11 @@ async def generate_itinerary(
 
     food_recommendations = _build_food_recommendations(foods, data_source)
 
-    # --- Gemini titles the itinerary, constrained to known data. ---
+    # --- OpenAI titles the itinerary, constrained to known data. ---
     title = _fallback_title(request)
     if rag_context or places:
         title = await _generate_title(
-            request, places, rag_context, client, model
+            request, places, rag_context
         ) or title
 
     # "Worth a detour": notable ranked places beyond the scheduled stops,
@@ -888,14 +885,15 @@ async def _generate_title(
     request: OutingRequest,
     places: list[Place],
     rag_context: str,
-    client,
-    model: str,
 ) -> str | None:
-    """Ask Gemini for a short itinerary title; fall back silently on failure."""
+    """Generate a short itinerary title using OpenAI."""
+
+    from langchain_core.messages import HumanMessage, SystemMessage
+
     place_names = ", ".join(place.name for place in places)
 
     prompt = (
-        "Write a short itinerary title (max 8 words) for this outing plan.\n"
+        "Write a short itinerary title (maximum 8 words).\n"
         "Use only the information provided. Do not invent place names.\n\n"
         f"Destination: {request.destination}\n"
         f"Duration: {request.duration.label}\n"
@@ -906,14 +904,16 @@ async def _generate_title(
     )
 
     try:
-        response = await asyncio.to_thread(
-            client.models.generate_content,
-            model=model,
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.3),
-        )
-        title = (response.text or "").strip().strip('"')
+        response = await get_chat_model().ainvoke([
+            SystemMessage(
+                content="You are a concise travel itinerary title generator."
+            ),
+            HumanMessage(content=prompt),
+        ])
+
+        title = str(response.content).strip().strip('"')
         return title or None
+
     except Exception as error:
-        print("Gemini title generation failed:", error)
+        print(f"OpenAI title generation failed: {error}")
         return None

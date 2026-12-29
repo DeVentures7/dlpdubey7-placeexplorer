@@ -1,8 +1,8 @@
 """
 Tests for POST /api/plan.
 
-All Gemini and MCP interactions are faked (tests/fakes.py) so no real
-Gemini API quota is consumed and no MCP server process is launched.
+All LLM Model and MCP interactions are faked (tests/fakes.py) so no real
+OPENAI API quota is consumed and no MCP server process is launched.
 """
 
 import pytest
@@ -23,7 +23,7 @@ from app.tools.route_tools import MAX_TABLE_COORDINATES
 from tests.fakes import (
     FakeMcpSession,
     FakeRouteMatrix,
-    GeminiModelFake,
+    FakeChatModel,
     make_mcp_tool_result,
     patch_mcp,
     patch_route_matrix,
@@ -42,9 +42,7 @@ def _isolated_gather_cache():
 
 @pytest.fixture
 def client(monkeypatch):
-    """TestClient with Gemini, MCP transport and OSRM routing faked out."""
-    gemini_fake = GeminiModelFake()
-    monkeypatch.setattr("app.main.client", gemini_fake)
+    """TestClient with OpenAI, MCP transport and OSRM routing faked out."""
     patch_mcp(monkeypatch, FakeMcpSession())
     patch_route_matrix(monkeypatch, FakeRouteMatrix())
     with TestClient(app) as test_client:
@@ -143,21 +141,22 @@ def test_plan_accepts_android_shaped_request(client):
 
 def test_existing_chat_endpoints_unchanged(client, monkeypatch):
     """Regression guard: /api/chat and /api/agent/chat keep working."""
-    monkeypatch.setattr(
-        "app.main.client", GeminiModelFake(text="hello from gemini")
-    )
+
+    fake_model = FakeChatModel(text="hello from OpenAI")
+    monkeypatch.setattr("app.routers.chat.get_chat_model", lambda: fake_model)
 
     response = client.post("/api/chat", json={"message": "hi"})
     assert response.status_code == 200
-    assert response.json()["response"] == "hello from gemini"
+    assert response.json()["response"] == "hello from OpenAI"
 
-    monkeypatch.setattr(
-        "app.main.run_agent", lambda **kwargs: _async_return("agent says hi")
-    )
+    async def fake_agent(message):
+        return "agent says hi"
+
+    monkeypatch.setattr("app.routers.agent.run_langchain_agent", fake_agent)
+
     response = client.post("/api/agent/chat", json={"message": "hi"})
     assert response.status_code == 200
     assert response.json()["response"] == "agent says hi"
-
 
 def _async_return(value):
     import asyncio
@@ -168,7 +167,7 @@ def _async_return(value):
 
 
 # ---------------------------------------------------------------------------
-# Generator pipeline with mocked MCP + Gemini
+# Generator pipeline with mocked MCP 
 # ---------------------------------------------------------------------------
 
 
@@ -202,7 +201,11 @@ def test_successful_structured_response(monkeypatch):
             ],
         }
     )
-    gemini_fake = GeminiModelFake(text="Royal Pune Heritage Walk")
+    fake_model = FakeChatModel(text="Royal Pune Heritage Walk")
+    monkeypatch.setattr(
+        "app.services.itinerary_generator.get_chat_model",
+        lambda: fake_model,
+    )
     monkeypatch.setattr(ig, "stdio_client", _noop_stdio)
     monkeypatch.setattr(ig, "ClientSession", _fake_session_cls(session))
     route_matrix_fake = FakeRouteMatrix()
@@ -220,9 +223,7 @@ def test_successful_structured_response(monkeypatch):
                     "latitude": 18.5204,
                     "longitude": 73.8567,
                 },
-            ),
-            client=gemini_fake,
-            model="fake-model",
+            )
         )
     )
 
@@ -286,9 +287,7 @@ def test_insufficient_places_error_message(monkeypatch):
                         "latitude": 18.5204,
                         "longitude": 73.8567,
                     }
-                ),
-                client=GeminiModelFake(),
-                model="fake-model",
+                )
             )
         )
 
@@ -319,9 +318,7 @@ def test_mcp_tool_failure_propagates(monkeypatch):
                         "latitude": 18.5204,
                         "longitude": 73.8567,
                     }
-                ),
-                client=GeminiModelFake(),
-                model="fake-model",
+                )
             )
         )
 
@@ -355,7 +352,6 @@ import asyncio
 
 
 def _pipeline_run(monkeypatch, session, route_matrix_fake, **request_kwargs):
-    gemini_fake = GeminiModelFake()
     monkeypatch.setattr(ig, "stdio_client", _noop_stdio)
     monkeypatch.setattr(ig, "ClientSession", _fake_session_cls(session))
     patch_route_matrix(monkeypatch, route_matrix_fake)
@@ -371,9 +367,7 @@ def _pipeline_run(monkeypatch, session, route_matrix_fake, **request_kwargs):
                     "longitude": 73.8567,
                 },
                 **request_kwargs,
-            ),
-            client=gemini_fake,
-            model="fake-model",
+            )
         )
     )
 

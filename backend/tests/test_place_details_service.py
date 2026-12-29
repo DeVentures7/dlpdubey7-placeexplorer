@@ -19,7 +19,6 @@ from app.services import place_details_service as pds
 
 from tests.fakes import (
     FakeMcpSession,
-    GeminiModelFake,
     make_mcp_tool_result,
     patch_mcp,
 )
@@ -36,7 +35,6 @@ def _isolated(monkeypatch):
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setattr("app.main.client", GeminiModelFake())
     with TestClient(app) as test_client:
         yield test_client
 

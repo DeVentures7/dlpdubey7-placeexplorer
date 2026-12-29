@@ -1,57 +1,59 @@
+"""OpenAI embedding generation for RAG."""
 
-from google.genai import types
+import os
+from functools import lru_cache
+
+from langchain_openai import OpenAIEmbeddings
 
 
-def embed_documents(
-    chunks: list[dict],
-    client,
-    model: str = "gemini-embedding-001"
-) -> list[dict]:
+@lru_cache(maxsize=1)
+def get_embedding_model() -> OpenAIEmbeddings:
+    """Return the cached OpenAI embedding model."""
+
+    api_key = os.getenv("OPENAI_API_KEY")
+
+    if not api_key:
+        raise ValueError("OPENAI_API_KEY is not configured.")
+
+    model = os.getenv(
+        "OPENAI_EMBEDDING_MODEL",
+        "text-embedding-3-small",
+    )
+
+    return OpenAIEmbeddings(
+        model=model,
+        api_key=api_key,
+        max_retries=2,
+        request_timeout=30,
+    )
+
+
+def embed_documents(chunks: list[dict]) -> list[dict]:
+    """Generate embeddings for knowledge-base document chunks."""
 
     if not chunks:
         return []
 
-    # Extract text from all chunks
     texts = [chunk["content"] for chunk in chunks]
 
-    # Generate embeddings using Gemini
-    response = client.models.embed_content(
-        model=model,
-        contents=texts,
-        config=types.EmbedContentConfig(
-            task_type="RETRIEVAL_DOCUMENT"
-        )
-    )
+    embeddings = get_embedding_model().embed_documents(texts)
 
-    if len(response.embeddings) != len(chunks):
-        raise ValueError("Embedding count does not match chunk count")
+    if len(embeddings) != len(chunks):
+        raise ValueError("Embedding count does not match chunk count.")
 
-    embedded_chunks = []
-
-    # Attach each embedding to its original chunk
-    for chunk, embedding in zip(chunks, response.embeddings):
-
-        embedded_chunks.append({
+    return [
+        {
             **chunk,
-            "embedding": embedding.values
-        })
+            "embedding": embedding,
+        }
+        for chunk, embedding in zip(chunks, embeddings)
+    ]
 
-    return embedded_chunks
 
+def embed_query(query: str) -> list[float]:
+    """Generate an embedding for a user's search query."""
 
-def embed_query(
-    query: str,
-    client,
-    model: str = "gemini-embedding-001"
-) -> list[float]:
+    if not query.strip():
+        raise ValueError("Query cannot be empty.")
 
-    # Generate embedding for the user's question
-    response = client.models.embed_content(
-        model=model,
-        contents=query,
-        config=types.EmbedContentConfig(
-            task_type="RETRIEVAL_QUERY"
-        )
-    )
-
-    return response.embeddings[0].values
+    return get_embedding_model().embed_query(query)

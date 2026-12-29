@@ -1,8 +1,8 @@
 """
 Shared fakes for /api/plan tests.
 
-No real Gemini API calls and no real MCP server launches happen here:
-- GeminiModelFake mimics the google.genai client surface used by the code.
+No real OpenAI/LangChain API calls and no real MCP server launches happen here:
+- OpenAI/LangChain model calls and MCP interactions are faked.
 - FakeMcpSession mimics the mcp ClientSession surface, and tests patch
   itinerary_generator.stdio_client / itinerary_generator.ClientSession so
   no MCP server process is ever started.
@@ -11,28 +11,19 @@ No real Gemini API calls and no real MCP server launches happen here:
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from langchain_core.messages import AIMessage
 
-class GeminiModelFake:
-    """Stands in for the google.genai client in tests (never hits the API)."""
+
+class FakeChatModel:
+    """Async fake for the LangChain chat model; never calls OpenAI."""
 
     def __init__(self, text="A stroll through Pune"):
         self.text = text
-        self.generate_content_calls = 0
+        self.ainvoke_calls = 0
 
-    @property
-    def models(self):
-        return self
-
-    def generate_content(self, model, contents=None, config=None, **kwargs):
-        self.generate_content_calls += 1
-        return SimpleNamespace(text=self.text)
-
-    def embed_content(self, model, contents=None, config=None, **kwargs):
-        count = len(contents) if isinstance(contents, list) else 1
-        return SimpleNamespace(
-            embeddings=[SimpleNamespace(values=[0.1, 0.2, 0.3])] * count
-        )
-
+    async def ainvoke(self, messages, **kwargs):
+        self.ainvoke_calls += 1
+        return AIMessage(content=self.text)
 
 def make_mcp_tool_result(payload: dict, is_error: bool = False):
     return SimpleNamespace(

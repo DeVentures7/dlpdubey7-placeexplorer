@@ -2,7 +2,7 @@
 Tests for the Temples & Spiritual category and the distance+popularity
 ranking added to the itinerary pipeline.
 
-All MCP, routing and Gemini interactions come from tests/fakes.py - no
+All MCP, routing and OPENAI interactions come from tests/fakes.py - no
 real backend service is contacted.
 """
 
@@ -16,7 +16,7 @@ from app.services import itinerary_generator as ig
 from tests.fakes import (
     FakeMcpSession,
     FakeRouteMatrix,
-    GeminiModelFake,
+    FakeChatModel,
     patch_mcp,
     patch_route_matrix,
 )
@@ -92,7 +92,10 @@ def _pipeline(monkeypatch, places, **request_kwargs):
     from tests.fakes import patch_destination_geocode
 
     patch_destination_geocode(monkeypatch)
-
+    monkeypatch.setattr(
+        "app.services.itinerary_generator.get_chat_model",
+        lambda: FakeChatModel(),
+)
     return asyncio.run(
         ig.generate_itinerary(
             request=OutingRequest(
@@ -105,9 +108,7 @@ def _pipeline(monkeypatch, places, **request_kwargs):
                     "longitude": 73.8567,
                 },
                 **request_kwargs,
-            ),
-            client=GeminiModelFake(),
-            model="fake-model",
+            )
         )
     )
 

@@ -465,19 +465,8 @@ def api_client(monkeypatch):
 
     from app.main import app
 
-    gemini_fake = _GeminiStub()
-    monkeypatch.setattr("app.main.client", gemini_fake)
     with TestClient(app) as test_client:
         yield test_client
-
-
-class _GeminiStub:
-    """app.main imports require a Gemini client; stub it for tests."""
-
-    class models:  # noqa: N801
-        @staticmethod
-        def generate_content(*args, **kwargs):
-            raise AssertionError("not used in geocode tests")
 
 
 def test_endpoint_success(api_client, monkeypatch):
