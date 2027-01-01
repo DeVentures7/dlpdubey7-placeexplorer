@@ -12,8 +12,7 @@ enum names, e.g. "HALF_DAY", "TEMPLES", and camelCase property names).
 """
 
 from enum import Enum
-from typing import Optional
-
+from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
@@ -184,6 +183,34 @@ class Itinerary(CamelModel):
     optional_attractions: list[Place] = []
     food_recommendations: dict[str, list[NearbyFoodRecommendation]] = {}
 
+# ---------------------------------------------------------------------------
+# Human-in-the-Loop review models
+# ---------------------------------------------------------------------------
+
+class ItineraryReviewRequest(CamelModel):
+    """Human decision submitted for a pending itinerary."""
+
+    decision: Literal["approve", "reject"]
+    feedback: str = ""
+
+
+class ItineraryReviewResponse(CamelModel):
+    """Itinerary awaiting human approval."""
+
+    thread_id: str
+    status: str
+    itinerary: Itinerary
+    approval_options: list[str] = ["approve", "reject"]
+
+
+class ItineraryReviewResult(CamelModel):
+    """Result after a human review decision."""
+
+    thread_id: str
+    status: str
+    approval_status: str
+    human_feedback: str = ""
+    itinerary: Itinerary
 
 class PlaceDetailsResponse(CamelModel):
     """

@@ -434,13 +434,63 @@ async def _gather_places_from_mcp_uncached(
 
 
 def _dedupe(places: list[dict]) -> list[dict]:
-    seen: set = set()
+    """Remove duplicate OSM places without merging distinct nearby attractions."""
+
+    seen_ids = set()
+    seen_locations = set()
     unique = []
+
     for place in places:
-        key = (place.get("id"), place.get("name"))
-        if key not in seen:
-            seen.add(key)
-            unique.append(place)
+        place_id = place.get("id")
+
+        name = str(place.get("name") or "").strip().casefold()
+        normalized_name = "".join(
+            character for character in name
+            if character.isalnum()
+        )
+
+        latitude = place.get("latitude")
+        longitude = place.get("longitude")
+
+        # Remove duplicate OSM IDs.
+        if place_id is not None:
+            if place_id in seen_ids:
+                continue
+
+        # Check same normalized name and nearby coordinates.
+        duplicate = False
+
+        if normalized_name and latitude is not None and longitude is not None:
+            for existing_name, existing_lat, existing_lon in seen_locations:
+                if existing_name != normalized_name:
+                    continue
+
+                distance = _haversine_km(
+                    float(latitude),
+                    float(longitude),
+                    existing_lat,
+                    existing_lon,
+                )
+
+                if distance <= 0.05:
+                    duplicate = True
+                    break
+
+        if duplicate:
+            continue
+
+        if place_id is not None:
+            seen_ids.add(place_id)
+
+        if normalized_name and latitude is not None and longitude is not None:
+            seen_locations.add((
+                normalized_name,
+                float(latitude),
+                float(longitude),
+            ))
+
+        unique.append(place)
+
     return unique
 
 
@@ -483,25 +533,49 @@ def _normalize_place(
     interests: list[Interest],
 ) -> Place:
     """Convert a raw MCP/live place dict into the Android Place model."""
+
+    def clean_value(value, fallback=""):
+        if value is None:
+            return fallback
+
+        value = str(value).strip()
+
+        if value.lower() in ("none", "null", ""):
+            return fallback
+
+        return value
+
     prefix = "live"
     place_id = f"{prefix}_{raw.get('id', index)}"
 
-    name = str(raw.get("name", f"Place {index}"))
-    description = str(raw.get("description", raw.get("full_description", "")))
+    name = clean_value(raw.get("name"), f"Place {index}")
+
+    description = clean_value(
+        raw.get("description") or raw.get("full_description"),
+        name,
+    )
+
+    address = clean_value(raw.get("address"), name)
+
+    opening_hours = clean_value(raw.get("opening_hours"))
 
     return Place(
         id=place_id,
         name=name,
-        short_description=description[:120] if description else name,
-        full_description=description or name,
-        address=str(raw.get("address", name)),
+        short_description=description[:120],
+        full_description=description,
+        address=address,
         latitude=float(raw["latitude"]),
         longitude=float(raw["longitude"]),
         interests=interests or [],
-        suggested_visit_minutes=int(raw.get("suggested_visit_minutes", 60)),
-        opening_hours=str(raw.get("opening_hours", "")),
+        suggested_visit_minutes=int(
+            raw.get("suggested_visit_minutes") or 60
+        ),
+        opening_hours=opening_hours,
         image_url=raw.get("image_url"),
-        is_optional_attraction=bool(raw.get("is_optional_attraction", False)),
+        is_optional_attraction=bool(
+            raw.get("is_optional_attraction", False)
+        ),
     )
 
 
@@ -710,19 +784,27 @@ def _build_stops(
     return stops
 
 
-def _build_food_recommendations(foods: list[dict], data_source: str):
+def _build_food_recommendations(
+    foods: list[dict],
+    data_source: str,
+    request: OutingRequest,
+):
     """Convert MCP food results into NearbyFoodRecommendation entries."""
+
     prefix = "live"
     recommendations = {}
+
+    meal_type = (
+        MealType.BREAKFAST
+        if request.time_of_day == TimeOfDay.MORNING
+        else MealType.SNACK
+    )
 
     for raw in _dedupe(foods)[:6]:
         recommendation = NearbyFoodRecommendation(
             name=str(raw.get("name", "Unknown")),
             cuisine=str(raw.get("cuisine", raw.get("category", "Multi-cuisine"))),
-            meal_type=MealType.LUNCH,
-            # OSM rarely says whether a place is vegetarian-friendly;
-            # null would break the Android model, so default to True
-            # but only when the tags do not state otherwise.
+            meal_type=meal_type,
             is_vegetarian_friendly=bool(raw.get("vegetarian", True)),
             distance_km=float(raw.get("distance_km", 0.0)),
             price_level=min(4, max(1, int(raw.get("price_level", 2)))),
@@ -842,7 +924,11 @@ async def generate_itinerary(
         - START_MINUTES[request.time_of_day]
     )
 
-    food_recommendations = _build_food_recommendations(foods, data_source)
+    food_recommendations = _build_food_recommendations(
+        foods,
+        data_source,
+        request,
+    )
 
     # --- OpenAI titles the itinerary, constrained to known data. ---
     title = _fallback_title(request)

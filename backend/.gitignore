@@ -1,5 +1,29 @@
+# Python environment
 .venv/
-.env
 __pycache__/
-*.pyc
+*.py[cod]
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Testing and coverage
 .pytest_cache/
+.coverage
+htmlcov/
+
+# Local databases and runtime state
+*.sqlite
+*.sqlite3
+*.db
+
+# ChromaDB local vector database
+vector_db/
+
+# Logs
+*.log
+
+# IDE and OS files
+.DS_Store
+.idea/
+.vscode/
