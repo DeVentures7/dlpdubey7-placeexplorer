@@ -232,7 +232,13 @@ async def build_place_details(
             session, "get_place_details", {"place_id": osm_place_id}
         )
 
-    details = await _with_mcp_session(run)
+    try:
+        details = await _with_mcp_session(run)
+    except RuntimeError as error:
+        message = str(error)
+        if "place" in message.lower() and "not found" in message.lower():
+            raise PlaceNotFoundError(message) from error
+        raise
 
     if not isinstance(details, dict) or "error" in details:
         raise PlaceNotFoundError(

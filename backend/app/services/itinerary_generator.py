@@ -277,11 +277,21 @@ async def _call_mcp_tool(session: ClientSession, name: str, arguments: dict) -> 
         raise RuntimeError(f"MCP tool '{name}' failed")
 
     text_parts = [item.text for item in result.content if hasattr(item, "text")]
+
     if len(text_parts) == 1:
         try:
-            return json.loads(text_parts[0])
+            payload = json.loads(text_parts[0])
+
+            if isinstance(payload, dict) and "error" in payload:
+                raise RuntimeError(
+                    f"MCP tool '{name}' failed: {payload['error']}"
+                )
+
+            return payload
+
         except json.JSONDecodeError:
             return {"result": text_parts[0]}
+
     return {"result": text_parts}
 
 
