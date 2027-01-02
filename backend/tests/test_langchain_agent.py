@@ -1,32 +1,48 @@
-
-import asyncio
-from types import SimpleNamespace
-
 from app.agent import langchain_agent
 
 
-def test_run_langchain_agent_passes_message_and_returns_response(monkeypatch):
-    received = {}
-    expected_content = "Nearby spiritual places"
-
-    class FakeAgent:
-        async def ainvoke(self, payload):
-            received.update(payload)
-            return {
-                "messages": [
-                    SimpleNamespace(content=expected_content)
-                ]
-            }
+def test_specialist_agents_have_correct_tools(monkeypatch):
+    created_agents = []
 
     monkeypatch.setattr(
         langchain_agent,
-        "get_agent",
-        lambda: FakeAgent()
+        "get_chat_model",
+        lambda: object(),
     )
 
-    result = asyncio.run(
-        langchain_agent.run_langchain_agent("Find nearby temples")
+    def fake_create_agent(**kwargs):
+        created_agents.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(
+        langchain_agent,
+        "create_agent",
+        fake_create_agent,
     )
 
-    assert result == expected_content
-    assert received["messages"][0]["content"] == "Find nearby temples"
+    langchain_agent.get_research_agent.cache_clear()
+    langchain_agent.get_route_agent.cache_clear()
+
+    try:
+        langchain_agent.get_research_agent()
+        langchain_agent.get_route_agent()
+    finally:
+        langchain_agent.get_research_agent.cache_clear()
+        langchain_agent.get_route_agent.cache_clear()
+
+    research_tools = {
+        tool.name for tool in created_agents[0]["tools"]
+    }
+    route_tools = {
+        tool.name for tool in created_agents[1]["tools"]
+    }
+
+    assert research_tools == {
+        "search_places",
+        "get_place_details",
+    }
+
+    assert route_tools == {
+        "get_route",
+        "get_route_matrix",
+    }
